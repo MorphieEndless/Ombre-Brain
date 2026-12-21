@@ -2,9 +2,9 @@
 
 # Ombre Brain
 
-一个给 Claude（或其它 MCP 客户端）用的长期情绪记忆系统。基于 Russell 效价/唤醒度坐标打标，Obsidian 做存储层，MCP 接入，带遗忘曲线和向量语义检索。
+Ombre Brain 通过 MCP 为 AI 助手提供跨会话的长期情绪记忆。它使用 Russell 效价与唤醒度坐标标注记忆，以兼容 Obsidian 的 Markdown 文件保存内容，支持记忆衰减和向量语义检索。
 
-A long-term emotional memory system for Claude (and any MCP client). Tags memories using Russell's valence/arousal coordinates, stores them as Obsidian-compatible Markdown, connects via MCP, with forgetting curve and vector semantic search.
+Ombre Brain gives MCP clients long-term emotional memory across conversations. It tags memories with Russell’s valence and arousal coordinates, stores them as Obsidian-compatible Markdown, and supports memory decay and semantic search.
 
 > **开发者文档**：架构 / API / 配置细节请见 [docs/INTERNALS.md](docs/INTERNALS.md)。本 README 只关心『怎么把它跑起来用上』。
 >
@@ -14,13 +14,9 @@ A long-term emotional memory system for Claude (and any MCP client). Tags memori
 
 ## 它是什么 / What is this
 
-Claude 没有跨对话记忆。每次新会话开始，之前聊过的东西都消失。
+换一个客户端或新开一段对话时，怎样让助手记起上次没聊完的事？把不同客户端连到同一个 Ombre Brain 实例，助手就可以检索过去的记忆。情绪和时间会影响哪些记忆优先浮现。
 
-Ombre Brain 给它一套持久记忆——不是冷冰冰的键值存储，而是带情感坐标、会自然衰减、像人类一样会遗忘和浮现的系统。
-
-Claude has no cross-conversation memory. Everything from a previous chat vanishes once it ends.
-
-Ombre Brain gives it persistent memory — not cold key-value storage, but a system with emotional coordinates, natural decay, and forgetting/surfacing mechanics that loosely mimic how human memory works.
+Connect your clients to the same Ombre Brain instance to pick up an unfinished conversation. Time and emotional context influence which memories surface first.
 
 **核心特性 / Key features**
 
@@ -56,7 +52,7 @@ Ombre Brain 的使用者是**模型自己**，不是它背后的人。所以这�
 
 ## 它的 16 个工具 / The 16 Tools
 
-16 个工具全部在**一个 MCP 连接器 `/mcp`** 上。连上 `/mcp` 即拥有全部能力。
+本地 stdio 一次提供 16 个工具。使用 HTTP 时，连接 `/mcp` 获取 13 个记忆工具，需要信件功能时再连接 `/mcp-extra` 获取另外 3 个工具。
 
 ### 高频 7 个
 
@@ -199,17 +195,37 @@ curl http://localhost:18001/health
 
 > 第一次访问会弹出密码设置向导，设好密码后所有 `/api/*` 端点都需要这个密码登录。
 
-### 第五步：接入 Claude
+### 第五步：接入 MCP 客户端
 
----
+本机直接运行 Python 选 stdio。Docker、手机或跨设备访问选 Streamable HTTP。
 
-## 接入方式 / Connect to Claude
+## 接入方式 / Client setup
 
-### 方式一：本地 stdio（Claude Desktop，最简单）
+### 方式一：本地 stdio
 
-适合：在同一台电脑上用 Claude Desktop。不需要公网，零延迟。
+先安装项目依赖，确认 `config.yaml` 中设置了 `transport: "stdio"`。客户端会启动服务进程。请把下面的路径换成实际绝对路径，`python` 应指向已安装依赖的解释器。
 
-打开配置文件（macOS：`~/Library/Application Support/Claude/claude_desktop_config.json`，Windows：`%APPDATA%\Claude\claude_desktop_config.json`），加入：
+**Codex CLI**
+
+```bash
+codex mcp add ombre-brain -- python /path/to/Ombre-Brain/src/server.py
+codex mcp get ombre-brain
+```
+
+**OpenCode**（合并到 `opencode.json` 的 `mcp` 对象）
+
+```json
+{
+  "mcp": {
+    "ombre-brain": {
+      "type": "local",
+      "command": ["python", "/path/to/Ombre-Brain/src/server.py"]
+    }
+  }
+}
+```
+
+**Cursor 等使用 `mcpServers` 的客户端**（Cursor 使用 `.cursor/mcp.json`）
 
 ```json
 {
@@ -222,32 +238,15 @@ curl http://localhost:18001/health
 }
 ```
 
-或者如果用 Docker 跑：
-
-```json
-{
-  "mcpServers": {
-    "ombre-brain": {
-      "type": "streamable-http",
-      "url": "http://localhost:18001/mcp"
-    }
-  }
-}
-```
-
-重启 Claude Desktop，工具列表里会出现主连接器的 13 个工具：`breath` / `breath_search` / `breath_advanced` / `hold` / `grow` / `trace` / `dream` / `feel` / `anchor` / `release` / `pulse` / `plan` / `I`。
-
-信件在**第二个连接器** `/mcp-extra` 上（`letter_write` / `letter_lock_update` / `letter_read`），要用的话在客户端里再加一条连接。写信是一个行为，不是一段记忆——它有收件人、有时间锁，时间方向和记忆相反，放在主连接器里会让模型在该回忆的时候去翻信。
-
-> 16 个工具全在同一连接器 `/mcp` 暴露，只配这一个即可。
+重新加载客户端，确认能看到 `breath` 和 `letter_read`。stdio 下这两类工具在同一个进程内，无需配置 HTTP 地址。
 
 ---
 
-### 方式二：HTTPS 远程连接（Claude.ai 网页版 / Claude Code / 手机）
+### 方式二：Streamable HTTP（Docker、手机或跨设备）
 
-适合：想在手机、浏览器、多台设备上用；或通过 claude.ai 网页版访问。
+服务端设为 `transport: "streamable-http"` 并重启。本机 Docker 默认地址为 `http://localhost:18001/mcp`，可跳到步骤 3。跨设备使用客户端可访问的 HTTPS 地址。手机上的 `localhost` 指向手机本身。
 
-**必须先把服务暴露到公网**，推荐使用 Cloudflare Tunnel（免费）。
+在 RikkaHub 等客户端中新建 Streamable HTTP 服务，填写下方端点。默认需要 OAuth。若客户端不支持交互式 OAuth，请先看后文的静态 Token 共存方案。已有 HTTPS 入口时可跳过隧道设置。
 
 #### 步骤 1：配置 Cloudflare Tunnel
 
@@ -271,7 +270,16 @@ curl http://localhost:18001/health
 cloudflared tunnel --no-autoupdate run --token eyJ...
 ```
 
-#### 步骤 2：连接 Claude.ai 网页版
+#### 步骤 2：授权客户端
+
+使用 Codex CLI 时，将示例域名换成部署域名。已在本地配置同一实例时，只需选一种连接方式。
+
+```bash
+codex mcp add ombre-remote --url https://ombre.example.com/mcp
+codex mcp login ombre-remote
+```
+
+**兼容示例：Claude.ai 网页版**
 
 1. 打开 [claude.ai](https://claude.ai) → 左侧边栏 → **Connectors**（或 **MCP Servers**）
 2. 点 **Add** → 填入你的 Tunnel 域名：`https://ombre.example.com/mcp`
@@ -316,37 +324,20 @@ Claude.ai                    Ombre Brain 服务器
 
 #### 步骤 3：连接端点
 
-16 个工具全在**一个 MCP 端点 `/mcp`** 上：
+使用 HTTP 时，按需添加以下端点：
 
 | 端点 | 工具 | 说明 |
 |---|---|---|
 | `/mcp` | `breath` `breath_search` `breath_advanced` `hold` `grow` `dream` `feel` `trace` `anchor` `release` `pulse` `plan` `I` | 记忆本身的 13 个动作 |
 | `/mcp-extra` | `letter_write` `letter_lock_update` `letter_read` | 信件（3.2.0 起独立，2.8.5–3.1.0 期间该路径退役返回 404）|
 
-> 旧版曾使用第二连接器 `/mcp-extra`，该端点现已退役并返回 `404`；不要再单独添加。全部 16 个工具都在 `/mcp`。
+例如，使用自有域名时，记忆和信件分别配置为 `https://ombre.example.com/mcp` 和 `https://ombre.example.com/mcp-extra`。本机 Docker 默认使用 `http://localhost:18001/mcp` 和 `http://localhost:18001/mcp-extra`。
 
-在 Claude.ai / 你的客户端里添加这一个连接器即可使用全部工具：
+端口以实际的 Docker 端口映射为准。
 
-```
-http(s)://<你的地址>:18001/mcp
-```
-
-> **`<你的地址>` 填什么？**
-> - **本机访问**：`http://localhost:18001/mcp`（两种 compose 现已统一默认对外端口 18001 → 容器内 8000；想换端口在 `deploy/.env` 设 `OMBRE_HOST_PORT`）
-> - **直连 VPS 公网 IP**：`http://你的服务器IP:18001/mcp`
-> - **用了 Cloudflare Tunnel / 自有域名**：把 `<你的地址>:18001` 整段换成你的网址，且通常不带端口、走 https，例如 `https://ombre.example.com/mcp`
->
-> 端口以你实际的端口映射为准（见 `docker-compose` 里的 `ports`）。
-
-#### 步骤 4：Claude Code（终端）远程连接
-
-Claude Code 同样支持 OAuth 远程 MCP，但 **本地使用推荐 stdio**（更简单，无需 OAuth）：
+#### 兼容示例：Claude Code
 
 ```bash
-# 本地 stdio（推荐）
-claude mcp add ombre-brain python /path/to/server.py
-
-# 远程 HTTPS（需要 OAuth，同 Claude.ai 流程）
 claude mcp add ombre-brain --transport http https://ombre.example.com/mcp
 ```
 
@@ -356,7 +347,7 @@ claude mcp add ombre-brain --transport http https://ombre.example.com/mcp
 
 适合：OB 与自有前端 / GPT / GLM / 自定义脚本运行在**同一设备**，客户端又不支持 OAuth 或自定义 Token 请求头。
 
-默认情况下，HTTP(S) `/mcp` 会**强制 OAuth 2.1**（这是 Claude.ai 网页版的要求）。第三方客户端不实现 OAuth 时，优先使用下方“静态 Token 鉴权”；确认网络边界安全后也可明确关闭鉴权：
+默认情况下，HTTP(S) `/mcp` 会**强制 OAuth 2.1**。第三方客户端不实现 OAuth 时，优先使用下方“静态 Token 鉴权”；确认网络边界安全后也可明确关闭鉴权：
 
 ```bash
 # 裸机 / Python：写入 .env，或在 bash 中 export 后再启动服务
@@ -819,9 +810,9 @@ docker compose -f deploy/docker-compose.yml up -d
 
 ---
 
-## 给 Claude 的使用指南
+## 给 AI 助手的使用指南
 
-`docs/CLAUDE_PROMPT.md` 是写给 Claude 看的工具使用约定。把它放进 system prompt / custom instructions / Claude Desktop 项目说明里即可。
+[工具使用约定](docs/CLAUDE_PROMPT.md) 包含示例和调用边界，可按需加入客户端的系统提示词或自定义指令。
 
 ---
 
@@ -859,7 +850,7 @@ docker compose -f deploy/docker-compose.yml up -d
 
 新用户最常踩、但文档里分散各处的点，集中提醒一下：
 
-- **只需加一个连接器 `/mcp`**：16 个工具全在这一个端点上，不用再单独加别的。
+- **连接器数量**：stdio 只需一个配置。HTTP 默认连接 `/mcp`，需要信件工具时另加 `/mcp-extra`。
 - **反代/隧道要整主机名转发**：Cloudflare Tunnel / Nginx 按域名整体转发到 `localhost:端口`，覆盖所有路径即可。
 - **OpenAI 兼容向量化两个坑**：base_url 末尾要带 `/v1`（漏了 404）、model 要带完整前缀（如 `BAAI/bge-m3`，漏了报 Model does not exist）。填完用向量化区的「测试」按钮确认。
 - **改完 key / 配置点「保存」后再「测试」**：压缩和向量化各有独立的「测试」按钮，能用就用，别凭感觉。
